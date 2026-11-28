@@ -1,4 +1,4 @@
-export type Direction = 'ciampino-termini' | 'termini-ciampino';
+export type StationId = 'ciampino' | 'termini' | 'frascati';
 
 export interface TrainDeparture {
   id: string;
@@ -19,7 +19,8 @@ export interface TrainDeparture {
 }
 
 export interface TrainsApiResponse {
-  direction: Direction;
+  from: StationId;
+  to: StationId;
   stationName: string;
   stationCode: string;
   targetName: string;
@@ -28,10 +29,11 @@ export interface TrainsApiResponse {
   trains: TrainDeparture[];
 }
 
-export const STATIONS = {
-  CIAMPINO: { code: 'S08650', name: 'Ciampino' },
-  ROMA_TERMINI: { code: 'S08409', name: 'Roma Termini' },
-} as const;
+export const STATIONS: Record<StationId, { id: StationId; code: string; name: string }> = {
+  ciampino: { id: 'ciampino', code: 'S08650', name: 'Ciampino' },
+  termini: { id: 'termini', code: 'S08409', name: 'Roma Termini' },
+  frascati: { id: 'frascati', code: 'S08751', name: 'Frascati' },
+};
 
 // Destinations from Roma Termini that pass through Ciampino (FL4 & FL6 lines)
 const CIAMPINO_CORRIDOR_DESTINATIONS = new Set([
@@ -65,7 +67,6 @@ interface ViaggiatrenoDepartureRaw {
   inStazione?: boolean;
   provvedimento?: number;
   compNumeroTreno?: string | null;
-  compRitardo?: string[] | null;
 }
 
 /**
@@ -89,7 +90,6 @@ export function formatViaggiatrenoDate(date: Date = new Date()): string {
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((p) => p.type === type)?.value ?? '';
 
-  // Convert e.g. "GMT+1" or "GMT+2" into "GMT+0100" / "GMT+0200"
   const tzRaw = get('timeZoneName');
   const tzMatch = tzRaw.match(/GMT([+-])(\d{1,2})(?::?(\d{2}))?/);
   const tzFormatted = tzMatch
@@ -108,7 +108,10 @@ function addMinutesToHHMM(hhmm: string, minutesToAdd: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-function inferLineBadge(destination: string, category: string): string {
+function inferLineBadge(destination: string, category: string, from: StationId, to: StationId): string {
+  if (from === 'frascati' || to === 'frascati') {
+    return 'FL4';
+  }
   const dest = destination.toUpperCase();
   if (
     dest.includes('FRASCATI') ||
@@ -129,16 +132,47 @@ function inferLineBadge(destination: string, category: string): string {
   return 'FL4/FL6';
 }
 
-function estimateTravelMinutes(category: string): number {
+function estimateTravelMinutes(from: StationId, to: StationId, category: string): number {
+  if ((from === 'frascati' && to === 'termini') || (from === 'termini' && to === 'frascati')) {
+    return 29;
+  }
+  if ((from === 'frascati' && to === 'ciampino') || (from === 'ciampino' && to === 'frascati')) {
+    return 14;
+  }
   return category === 'RV' ? 12 : 15;
+}
+
+function matchesRoute(destinationRaw: string, from: StationId, to: StationId): boolean {
+  const dest = destinationRaw.trim().toUpperCase();
+  if (from === 'ciampino' && to === 'termini') {
+    return dest === 'ROMA TERMINI';
+  }
+  if (from === 'termini' && to === 'ciampino') {
+    return (
+      CIAMPINO_CORRIDOR_DESTINATIONS.has(dest) ||
+      dest.startsWith('COLLEFERRO') ||
+      dest.startsWith('ALBANO')
+    );
+  }
+  if (from === 'frascati' && to === 'termini') {
+    return dest === 'ROMA TERMINI';
+  }
+  if (from === 'frascati' && to === 'ciampino') {
+    return dest === 'ROMA TERMINI' || dest === 'CIAMPINO';
+  }
+  if ((from === 'termini' || from === 'ciampino') && to === 'frascati') {
+    return dest === 'FRASCATI';
+  }
+  return false;
 }
 
 function normalizeDeparture(
   raw: ViaggiatrenoDepartureRaw,
-  direction: Direction
+  from: StationId,
+  to: StationId
 ): TrainDeparture {
   const category = (raw.categoriaDescrizione || raw.categoria || 'REG').trim();
-  const destination = (raw.destinazione || '').trim();
+  const rawDest = (raw.destinazione || '').trim();
   const departureTime = (raw.compOrarioPartenza || '--:--').trim();
   const delayMinutes = Math.max(0, raw.ritardo ?? 0);
   const isCancelled = raw.provvedimento === 1;
@@ -149,7 +183,7 @@ function normalizeDeparture(
   const platform = effectivePlatform || programmedPlatform;
   const isProgrammedPlatform = !effectivePlatform && Boolean(programmedPlatform);
 
-  const durationMinutes = estimateTravelMinutes(category);
+  const durationMinutes = estimateTravelMinutes(from, to, category);
   const estimatedArrivalTime =
     departureTime !== '--:--'
       ? addMinutesToHHMM(departureTime, durationMinutes + delayMinutes)
@@ -176,14 +210,8 @@ function normalizeDeparture(
     id: `${raw.numeroTreno}-${raw.orarioPartenza ?? departureTime}`,
     trainNumber: raw.compNumeroTreno?.trim() || `${category} ${raw.numeroTreno}`,
     category,
-    lineBadge:
-      direction === 'ciampino-termini'
-        ? category === 'RV'
-          ? 'RV'
-          : 'FL4/FL6'
-        : inferLineBadge(destination, category),
-    destination:
-      direction === 'ciampino-termini' ? 'Roma Termini' : destination,
+    lineBadge: inferLineBadge(rawDest, category, from, to),
+    destination: rawDest || STATIONS[to].name,
     departureTime,
     departureTimestamp: raw.orarioPartenza ?? 0,
     estimatedArrivalTime,
@@ -197,12 +225,35 @@ function normalizeDeparture(
   };
 }
 
+export function parseRouteParams(
+  fromParam: string | string[] | undefined,
+  toParam: string | string[] | undefined,
+  directionParam?: string | string[] | undefined
+): { from: StationId; to: StationId } {
+  const validIds: StationId[] = ['ciampino', 'termini', 'frascati'];
+  const f = typeof fromParam === 'string' && validIds.includes(fromParam as StationId)
+    ? (fromParam as StationId)
+    : null;
+  const t = typeof toParam === 'string' && validIds.includes(toParam as StationId)
+    ? (toParam as StationId)
+    : null;
+
+  if (f && t && f !== t) {
+    return { from: f, to: t };
+  }
+
+  if (directionParam === 'termini-ciampino') {
+    return { from: 'termini', to: 'ciampino' };
+  }
+  return { from: 'ciampino', to: 'termini' };
+}
+
 export async function fetchLiveTrains(
-  direction: Direction
+  from: StationId,
+  to: StationId
 ): Promise<TrainsApiResponse> {
-  const isFromCiampino = direction === 'ciampino-termini';
-  const station = isFromCiampino ? STATIONS.CIAMPINO : STATIONS.ROMA_TERMINI;
-  const targetName = isFromCiampino ? 'Roma Termini' : 'Ciampino';
+  const station = STATIONS[from];
+  const target = STATIONS[to];
 
   const vtDate = encodeURIComponent(formatViaggiatrenoDate(new Date()));
   const url = `http://www.viaggiatreno.it/infomobilita/resteasy/viaggiatreno/partenze/${station.code}/${vtDate}`;
@@ -225,27 +276,20 @@ export async function fetchLiveTrains(
     throw new Error('Unexpected Viaggiatreno payload');
   }
 
-  const filtered = data.filter((item) => {
-    const dest = (item.destinazione || '').trim().toUpperCase();
-    if (isFromCiampino) {
-      return dest === 'ROMA TERMINI';
-    }
-    return (
-      CIAMPINO_CORRIDOR_DESTINATIONS.has(dest) ||
-      dest.startsWith('COLLEFERRO') ||
-      dest.startsWith('ALBANO')
-    );
-  });
+  const filtered = data.filter((item) =>
+    matchesRoute(item.destinazione || '', from, to)
+  );
 
   const trains = filtered
-    .map((item) => normalizeDeparture(item, direction))
+    .map((item) => normalizeDeparture(item, from, to))
     .sort((a, b) => a.departureTimestamp - b.departureTimestamp);
 
   return {
-    direction,
+    from,
+    to,
     stationName: station.name,
     stationCode: station.code,
-    targetName,
+    targetName: target.name,
     updatedAt: new Date().toISOString(),
     source: 'live',
     trains,

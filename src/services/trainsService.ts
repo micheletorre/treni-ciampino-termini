@@ -1,13 +1,22 @@
 import { getFallbackTrains } from '../data/fallbackSchedule';
-import type { Direction, TrainDeparture, TrainsResponse } from '../types/trains';
+import {
+  STATIONS,
+  type StationId,
+  type TrainDeparture,
+  type TrainsResponse,
+} from '../types/trains';
 
-const CACHE_KEY_PREFIX = 'treni_cache_v1_';
+const CACHE_KEY_PREFIX = 'treni_cache_v2_';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
-function saveCache(direction: Direction, payload: TrainsResponse): void {
+function routeKey(from: StationId, to: StationId): string {
+  return `${from}_${to}`;
+}
+
+function saveCache(from: StationId, to: StationId, payload: TrainsResponse): void {
   try {
     localStorage.setItem(
-      `${CACHE_KEY_PREFIX}${direction}`,
+      `${CACHE_KEY_PREFIX}${routeKey(from, to)}`,
       JSON.stringify({ savedAt: Date.now(), payload })
     );
   } catch {
@@ -15,9 +24,9 @@ function saveCache(direction: Direction, payload: TrainsResponse): void {
   }
 }
 
-function loadCache(direction: Direction): TrainsResponse | null {
+function loadCache(from: StationId, to: StationId): TrainsResponse | null {
   try {
-    const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${direction}`);
+    const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${routeKey(from, to)}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { savedAt: number; payload: TrainsResponse };
     if (Date.now() - parsed.savedAt > CACHE_TTL_MS) return null;
@@ -30,23 +39,22 @@ function loadCache(direction: Direction): TrainsResponse | null {
   }
 }
 
-export async function loadTrains(direction: Direction): Promise<TrainsResponse> {
-  const stationName =
-    direction === 'ciampino-termini' ? 'Ciampino' : 'Roma Termini';
-  const stationCode =
-    direction === 'ciampino-termini' ? 'S08650' : 'S08409';
-  const targetName =
-    direction === 'ciampino-termini' ? 'Roma Termini' : 'Ciampino';
+export async function loadTrains(
+  from: StationId,
+  to: StationId
+): Promise<TrainsResponse> {
+  const station = STATIONS[from];
+  const target = STATIONS[to];
 
   try {
-    const response = await fetch(`/api/trains?direction=${direction}`, {
+    const response = await fetch(`/api/trains?from=${from}&to=${to}`, {
       signal: AbortSignal.timeout(8500),
     });
 
     if (response.ok) {
       const data = (await response.json()) as TrainsResponse;
       if (Array.isArray(data.trains) && data.trains.length > 0) {
-        saveCache(direction, data);
+        saveCache(from, to, data);
         return data;
       }
     }
@@ -54,19 +62,20 @@ export async function loadTrains(direction: Direction): Promise<TrainsResponse> 
     // Network error or timeout — fall through to cache/fallback
   }
 
-  const cached = loadCache(direction);
+  const cached = loadCache(from, to);
   if (cached && cached.trains.length > 0) {
     return cached;
   }
 
   return {
-    direction,
-    stationName,
-    stationCode,
-    targetName,
+    from,
+    to,
+    stationName: station.name,
+    stationCode: station.code,
+    targetName: target.name,
     updatedAt: new Date().toISOString(),
     source: 'fallback',
-    trains: getFallbackTrains(direction),
+    trains: getFallbackTrains(from, to),
   };
 }
 

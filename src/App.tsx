@@ -12,7 +12,12 @@ import {
   getMinutesUntilDeparture,
   loadTrains,
 } from './services/trainsService';
-import type { Direction, TrainDeparture, TrainsResponse } from './types/trains';
+import {
+  STATIONS,
+  type StationId,
+  type TrainDeparture,
+  type TrainsResponse,
+} from './types/trains';
 
 type LineFilter = 'ALL' | 'FL4' | 'FL6' | 'RV';
 
@@ -21,7 +26,8 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
-const DIRECTION_STORAGE_KEY = 'ciampino_termini_direction';
+const ROUTE_STORAGE_KEY = 'treni_route_v2';
+const STATION_LIST: StationId[] = ['ciampino', 'frascati', 'termini'];
 
 function formatCountdown(minutes: number): string {
   if (minutes <= 0) return 'In partenza';
@@ -39,11 +45,31 @@ function getStatusChipClass(status: TrainDeparture['status']): string {
   return 'chip';
 }
 
+function loadInitialRoute(): { from: StationId; to: StationId } {
+  try {
+    const raw = localStorage.getItem(ROUTE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { from?: StationId; to?: StationId };
+      if (
+        parsed.from &&
+        parsed.to &&
+        STATION_LIST.includes(parsed.from) &&
+        STATION_LIST.includes(parsed.to) &&
+        parsed.from !== parsed.to
+      ) {
+        return { from: parsed.from, to: parsed.to };
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { from: 'ciampino', to: 'termini' };
+}
+
 export function App() {
-  const [direction, setDirection] = useState<Direction>(() => {
-    const saved = localStorage.getItem(DIRECTION_STORAGE_KEY);
-    return saved === 'termini-ciampino' ? 'termini-ciampino' : 'ciampino-termini';
-  });
+  const [route, setRoute] = useState<{ from: StationId; to: StationId }>(
+    loadInitialRoute
+  );
   const [data, setData] = useState<TrainsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [lineFilter, setLineFilter] = useState<LineFilter>('ALL');
@@ -51,31 +77,31 @@ export function App() {
   const [installPrompt, setInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
 
-  const fetchData = useCallback(async (dir: Direction) => {
+  const fetchData = useCallback(async (from: StationId, to: StationId) => {
     setLoading(true);
-    const result = await loadTrains(dir);
+    const result = await loadTrains(from, to);
     setData(result);
     setNowMs(Date.now());
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    localStorage.setItem(DIRECTION_STORAGE_KEY, direction);
-    void fetchData(direction);
-  }, [direction, fetchData]);
+    localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(route));
+    void fetchData(route.from, route.to);
+  }, [route, fetchData]);
 
   // Auto-refresh every 45s & tick countdown every 20s
   useEffect(() => {
     const tickId = window.setInterval(() => setNowMs(Date.now()), 20_000);
     const refreshId = window.setInterval(() => {
-      void fetchData(direction);
+      void fetchData(route.from, route.to);
     }, 45_000);
 
     return () => {
       window.clearInterval(tickId);
       window.clearInterval(refreshId);
     };
-  }, [direction, fetchData]);
+  }, [route.from, route.to, fetchData]);
 
   useEffect(() => {
     const handleBeforeInstall = (e: Event) => {
@@ -94,10 +120,22 @@ export function App() {
     setInstallPrompt(null);
   };
 
-  const toggleDirection = () => {
-    setDirection((prev) =>
-      prev === 'ciampino-termini' ? 'termini-ciampino' : 'ciampino-termini'
-    );
+  const swapStations = () => {
+    setRoute((prev) => ({ from: prev.to, to: prev.from }));
+  };
+
+  const handleFromChange = (newFrom: StationId) => {
+    setRoute((prev) => ({
+      from: newFrom,
+      to: newFrom === prev.to ? prev.from : prev.to,
+    }));
+  };
+
+  const handleToChange = (newTo: StationId) => {
+    setRoute((prev) => ({
+      from: newTo === prev.from ? prev.to : prev.from,
+      to: newTo,
+    }));
   };
 
   const filteredTrains = useMemo(() => {
@@ -121,17 +159,15 @@ export function App() {
     return filteredTrains.filter((t) => t.id !== nextTrain.id);
   }, [filteredTrains, nextTrain]);
 
-  const fromLabel =
-    direction === 'ciampino-termini' ? 'Ciampino' : 'Roma Termini';
-  const toLabel =
-    direction === 'ciampino-termini' ? 'Roma Termini' : 'Ciampino';
-
   const updatedLabel = data
     ? new Intl.DateTimeFormat('it-IT', {
         hour: '2-digit',
         minute: '2-digit',
       }).format(new Date(data.updatedAt))
     : '--:--';
+
+  const showDestinationHint =
+    route.to === 'ciampino' || route.from === 'frascati';
 
   return (
     <div className="app-shell">
@@ -141,7 +177,9 @@ export function App() {
             <TrainFront size={20} />
           </div>
           <div>
-            <h1>Ciampino ⇄ Termini</h1>
+            <h1>
+              {STATIONS[route.from].shortName} ⇄ {STATIONS[route.to].shortName}
+            </h1>
             <div className="brand-sub">
               {data?.source === 'live' && (
                 <span className="status-pill live">
@@ -166,7 +204,7 @@ export function App() {
         <button
           type="button"
           className="icon-btn"
-          onClick={() => void fetchData(direction)}
+          onClick={() => void fetchData(route.from, route.to)}
           disabled={loading}
           aria-label="Aggiorna orari"
         >
@@ -185,16 +223,29 @@ export function App() {
         </div>
       )}
 
-      <section className="direction-card" aria-label="Direzione tratta">
+      <section className="direction-card" aria-label="Selezione tratta">
         <div className="station-box">
-          <span className="station-label">Partenza</span>
-          <span className="station-name">{fromLabel}</span>
+          <label className="station-label" htmlFor="from-station">
+            Partenza ▾
+          </label>
+          <select
+            id="from-station"
+            className="station-select"
+            value={route.from}
+            onChange={(e) => handleFromChange(e.target.value as StationId)}
+          >
+            {STATION_LIST.map((id) => (
+              <option key={id} value={id}>
+                {STATIONS[id].name}
+              </option>
+            ))}
+          </select>
         </div>
 
         <button
           type="button"
           className="swap-btn"
-          onClick={toggleDirection}
+          onClick={swapStations}
           aria-label="Inverti direzione"
           title="Inverti direzione"
         >
@@ -202,8 +253,21 @@ export function App() {
         </button>
 
         <div className="station-box right">
-          <span className="station-label">Arrivo</span>
-          <span className="station-name">{toLabel}</span>
+          <label className="station-label" htmlFor="to-station">
+            ▾ Arrivo
+          </label>
+          <select
+            id="to-station"
+            className="station-select right"
+            value={route.to}
+            onChange={(e) => handleToChange(e.target.value as StationId)}
+          >
+            {STATION_LIST.map((id) => (
+              <option key={id} value={id}>
+                {STATIONS[id].name}
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 
@@ -238,7 +302,7 @@ export function App() {
             <span className="chip">
               {nextTrain.trainNumber} · {nextTrain.lineBadge}
             </span>
-            {direction === 'termini-ciampino' && (
+            {showDestinationHint && (
               <span className="chip">Dir. {nextTrain.destination}</span>
             )}
           </div>
@@ -298,7 +362,7 @@ export function App() {
                 <div className="train-id">
                   <span className="line-tag">{train.lineBadge}</span>
                   <span>{train.trainNumber}</span>
-                  {direction === 'termini-ciampino' && (
+                  {showDestinationHint && (
                     <span>· Dir. {train.destination}</span>
                   )}
                 </div>

@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import { fetchLiveTrains, type Direction } from './api/_lib/viaggiatreno';
+import { fetchLiveTrains, parseRouteParams } from './api/_lib/viaggiatreno';
 
 function localTrainsApiPlugin(): Plugin {
   return {
@@ -9,15 +9,15 @@ function localTrainsApiPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use('/api/trains', async (req, res) => {
         const url = new URL(req.url ?? '', 'http://localhost');
-        const dirParam = url.searchParams.get('direction');
-        const direction: Direction =
-          dirParam === 'termini-ciampino'
-            ? 'termini-ciampino'
-            : 'ciampino-termini';
+        const { from, to } = parseRouteParams(
+          url.searchParams.get('from') ?? undefined,
+          url.searchParams.get('to') ?? undefined,
+          url.searchParams.get('direction') ?? undefined
+        );
 
         res.setHeader('Content-Type', 'application/json');
         try {
-          const payload = await fetchLiveTrains(direction);
+          const payload = await fetchLiveTrains(from, to);
           res.statusCode = 200;
           res.end(JSON.stringify(payload));
         } catch (error) {
@@ -43,10 +43,10 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'],
       manifest: {
-        name: 'Treni Ciampino ⇄ Roma Termini',
-        short_name: 'Ciampino⇄Termini',
+        name: 'Treni Ciampino · Frascati · Termini',
+        short_name: 'Treni FL4/FL6',
         description:
-          'Orari, ritardi e binari in tempo reale per i treni tra Ciampino e Roma Termini',
+          'Orari, ritardi e binari in tempo reale per i treni tra Ciampino, Frascati e Roma Termini',
         theme_color: '#0f172a',
         background_color: '#0f172a',
         display: 'standalone',
@@ -82,7 +82,7 @@ export default defineConfig({
               cacheName: 'trains-live-cache',
               networkTimeoutSeconds: 5,
               expiration: {
-                maxEntries: 10,
+                maxEntries: 15,
                 maxAgeSeconds: 60 * 15,
               },
             },

@@ -1,4 +1,17 @@
-export type Direction = 'ciampino-termini' | 'termini-ciampino';
+export type StationId = 'ciampino' | 'termini' | 'frascati';
+
+export interface StationInfo {
+  id: StationId;
+  code: string;
+  name: string;
+  shortName: string;
+}
+
+export const STATIONS: Record<StationId, StationInfo> = {
+  ciampino: { id: 'ciampino', code: 'S08650', name: 'Ciampino', shortName: 'Ciampino' },
+  termini: { id: 'termini', code: 'S08409', name: 'Roma Termini', shortName: 'Termini' },
+  frascati: { id: 'frascati', code: 'S08751', name: 'Frascati', shortName: 'Frascati' },
+};
 
 export interface TrainDeparture {
   id: string;
@@ -19,7 +32,8 @@ export interface TrainDeparture {
 }
 
 export interface TrainsResponse {
-  direction: Direction;
+  from: StationId;
+  to: StationId;
   stationName: string;
   stationCode: string;
   targetName: string;
