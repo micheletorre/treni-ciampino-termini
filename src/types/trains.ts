@@ -13,6 +13,19 @@ export const STATIONS: Record<StationId, StationInfo> = {
   frascati: { id: 'frascati', code: 'S08751', name: 'Frascati', shortName: 'Frascati' },
 };
 
+export interface TrainStop {
+  stationId: string;
+  stationName: string;
+  plannedTime: string;
+  actualTime: string | null;
+  delayMinutes: number;
+  platform: string | null;
+  isPassed: boolean;
+  isSuppressed: boolean;
+  isCurrent: boolean;
+  stopType: 'P' | 'F' | 'A';
+}
+
 export interface TrainDeparture {
   id: string;
   trainNumber: string;
@@ -26,8 +39,15 @@ export interface TrainDeparture {
   delayMinutes: number;
   platform: string | null;
   isProgrammedPlatform: boolean;
+  arrivalPlatform: string | null;
+  isProgrammedArrivalPlatform: boolean;
   status: 'on-time' | 'delayed' | 'cancelled' | 'not-departed' | 'in-station';
   statusLabel: string;
+  tripStatus: 'not-departed' | 'in-transit' | 'arrived' | 'cancelled';
+  tripStatusLabel: string;
+  currentStation: string | null;
+  lastDetectionTime: string | null;
+  stops: TrainStop[];
   isLive: boolean;
 }
 

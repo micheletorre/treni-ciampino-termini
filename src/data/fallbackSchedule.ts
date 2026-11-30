@@ -1,4 +1,4 @@
-import type { StationId, TrainDeparture } from '../types/trains';
+import { STATIONS, type StationId, type TrainDeparture, type TrainStop } from '../types/trains';
 
 interface StaticSlot {
   time: string;
@@ -163,6 +163,34 @@ export function getFallbackTrains(
   return slots
     .map((slot) => {
       const ts = toTodayTimestamp(slot.time, now);
+      const arrTime = addMinutes(slot.time, slot.durationMinutes);
+      const arrivalPlatform = to === 'termini' ? '22' : to === 'ciampino' ? '3' : '1';
+      const stops: TrainStop[] = [
+        {
+          stationId: STATIONS[from].code,
+          stationName: STATIONS[from].name.toUpperCase(),
+          plannedTime: slot.time,
+          actualTime: null,
+          delayMinutes: 0,
+          platform: slot.platform,
+          isPassed: false,
+          isSuppressed: false,
+          isCurrent: false,
+          stopType: 'P',
+        },
+        {
+          stationId: STATIONS[to].code,
+          stationName: STATIONS[to].name.toUpperCase(),
+          plannedTime: arrTime,
+          actualTime: null,
+          delayMinutes: 0,
+          platform: arrivalPlatform,
+          isPassed: false,
+          isSuppressed: false,
+          isCurrent: false,
+          stopType: 'A',
+        },
+      ];
       return {
         id: `fallback-${from}-${to}-${slot.trainNumber}-${slot.time}`,
         trainNumber: slot.trainNumber,
@@ -171,13 +199,20 @@ export function getFallbackTrains(
         destination: slot.destination,
         departureTime: slot.time,
         departureTimestamp: ts,
-        estimatedArrivalTime: addMinutes(slot.time, slot.durationMinutes),
+        estimatedArrivalTime: arrTime,
         durationMinutes: slot.durationMinutes,
         delayMinutes: 0,
         platform: slot.platform,
         isProgrammedPlatform: true,
+        arrivalPlatform,
+        isProgrammedArrivalPlatform: true,
         status: 'not-departed' as const,
         statusLabel: 'Orario programmato',
+        tripStatus: 'not-departed' as const,
+        tripStatusLabel: 'Non partito',
+        currentStation: null,
+        lastDetectionTime: null,
+        stops,
         isLive: false,
       };
     })

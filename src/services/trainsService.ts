@@ -6,7 +6,7 @@ import {
   type TrainsResponse,
 } from '../types/trains';
 
-const CACHE_KEY_PREFIX = 'treni_cache_v2_';
+const CACHE_KEY_PREFIX = 'treni_cache_v3_';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 function routeKey(from: StationId, to: StationId): string {
